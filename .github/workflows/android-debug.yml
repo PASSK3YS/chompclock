@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   assemble:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - name: Check out the exact build revision
@@ -40,7 +40,29 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Set up Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk"
+          if [[ ! -f "$sdk/platforms/android-35/android.jar" || ! -d "$sdk/build-tools/35.0.0" ]]; then
+            manager="$(command -v sdkmanager || true)"
+            if [[ -z "$manager" ]]; then
+              manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+            fi
+            if [[ -z "$manager" ]]; then
+              tools_dir="$(mktemp -d)"
+              curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip --output "$tools_dir/tools.zip"
+              unzip -q "$tools_dir/tools.zip" -d "$tools_dir"
+              mkdir -p "$sdk/cmdline-tools"
+              mv "$tools_dir/cmdline-tools" "$sdk/cmdline-tools/chompclock"
+              manager="$sdk/cmdline-tools/chompclock/bin/sdkmanager"
+            fi
+            set +o pipefail
+            yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+            set -o pipefail
+            "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Build test APK
         run: gradle :app:assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
