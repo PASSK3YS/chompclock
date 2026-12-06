@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -40,10 +41,13 @@ class MainActivity : ComponentActivity() {
             var section by rememberSaveable { mutableStateOf("Fast") }
             var unit by remember { mutableStateOf(local.getString("weight_unit", "kg") ?: "kg") }
             var weights by remember { mutableStateOf(JSONArray(local.getString("weights", "[]") ?: "[]")) }
+            var meals by remember { mutableStateOf(JSONArray(local.getString("meals", "[]") ?: "[]")) }
+            var calorieGoal by remember { mutableIntStateOf(local.getInt("calorie_goal", 0)) }
             var profileName by remember { mutableStateOf(local.getString("profile_name", "") ?: "") }
             var profileTarget by remember { mutableStateOf(local.getString("profile_target_kg", null)?.toDoubleOrNull()) }
             val context = LocalContext.current
-            val dark = theme == "Dark" || (theme == "System" && isSystemInDarkTheme())
+            val amoled = theme == "AMOLED Black"
+            val dark = amoled || theme == "Dark" || (theme == "System" && isSystemInDarkTheme())
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
@@ -53,7 +57,13 @@ class MainActivity : ComponentActivity() {
             val scheme = if (Build.VERSION.SDK_INT >= 31) {
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else if (dark) darkColorScheme() else lightColorScheme()
-            MaterialTheme(colorScheme = scheme) {
+            val colours = if (amoled) scheme.copy(
+                background = Color.Black, surface = Color.Black, surfaceDim = Color.Black,
+                surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF0D0D0D),
+                surfaceContainer = Color(0xFF101010), surfaceContainerHigh = Color(0xFF161616),
+                surfaceContainerHighest = Color(0xFF202020)
+            ) else scheme
+            MaterialTheme(colorScheme = colours) {
                 var start by remember { mutableLongStateOf(local.getLong("start", 0)) }
                 var end by remember { mutableLongStateOf(local.getLong("end", 0)) }
                 var history by remember { mutableStateOf(JSONArray(local.getString("history", "[]") ?: "[]")) }
@@ -67,7 +77,8 @@ class MainActivity : ComponentActivity() {
                                 .put("schemaVersion", 1)
                                 .put("exportedAtEpochMillis", System.currentTimeMillis())
                                 .put("profile", JSONObject().put("name", profileName).put("targetKg", profileTarget ?: JSONObject.NULL))
-                                .put("settings", JSONObject().put("appearance", theme).put("weightUnit", unit))
+                                .put("settings", JSONObject().put("appearance", theme).put("weightUnit", unit).put("calorieGoal", calorieGoal))
+                                .put("mealHistory", meals)
                                 .put("fastingHistory", history)
                                 .put("weightHistory", weights)
                                 .put("activeFast", if (start == 0L) JSONObject.NULL else JSONObject().put("start", start).put("end", end))
@@ -122,11 +133,14 @@ class MainActivity : ComponentActivity() {
                             val newTarget = if (profile.isNull("targetKg")) null else profile.getDouble("targetKg")
                             val newHistory = backup.getJSONArray("fastingHistory")
                             val newWeights = backup.getJSONArray("weightHistory")
+                            val newMeals = backup.optJSONArray("mealHistory") ?: JSONArray()
+                            val newCalorieGoal = settings.optInt("calorieGoal", 0)
                             val newTheme = settings.getString("appearance")
                             val newUnit = settings.getString("weightUnit")
                             val newName = profile.getString("name")
                             val changes = local.edit().putString("history", newHistory.toString())
-                                .putString("weights", newWeights.toString()).putString("theme", newTheme)
+                                .putString("weights", newWeights.toString()).putString("meals", newMeals.toString())
+                                .putInt("calorie_goal", newCalorieGoal).putString("theme", newTheme)
                                 .putString("weight_unit", newUnit).putString("profile_name", newName)
                                 .putLong("start", timerStart).putLong("end", timerEnd)
                             if (newTarget == null) changes.remove("profile_target_kg")
@@ -134,6 +148,8 @@ class MainActivity : ComponentActivity() {
                             changes.apply()
                             history = newHistory
                             weights = newWeights
+                            meals = newMeals
+                            calorieGoal = newCalorieGoal
                             theme = newTheme
                             unit = newUnit
                             profileName = newName
@@ -175,7 +191,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     bottomBar = {
                         NavigationBar {
-                            for ((label, symbol) in listOf("Fast" to "◷", "Weight" to "↗", "Profile" to "◎", "Settings" to "⚙")) {
+                            for ((label, symbol) in listOf("Fast" to "◷", "Meals" to "⊕", "Weight" to "↗", "Profile" to "◎", "Settings" to "⚙")) {
                                 NavigationBarItem(
                                     selected = section == label,
                                     onClick = { section = label },
@@ -187,6 +203,13 @@ class MainActivity : ComponentActivity() {
                     }
                 ) { insets ->
                     when (section) {
+                        "Meals" -> MealsScreen(Modifier.padding(insets), meals, calorieGoal, onChange = { next ->
+                            meals = next
+                            local.edit().putString("meals", next.toString()).apply()
+                        }, onGoal = { next ->
+                            calorieGoal = next
+                            local.edit().putInt("calorie_goal", next).apply()
+                        })
                         "Weight" -> WeightScreen(Modifier.padding(insets), unit, weights) { next ->
                             weights = next
                             local.edit().putString("weights", next.toString()).apply()
@@ -321,9 +344,9 @@ private fun SettingsScreen(
         }
         item {
             Text("Appearance", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in listOf("System", "Light", "Dark")) {
-                    FilterChip(theme == option, { onTheme(option) }, label = { Text(option) })
+            for (options in listOf(listOf("System", "Light", "Dark"), listOf("AMOLED Black"))) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (option in options) FilterChip(theme == option, { onTheme(option) }, label = { Text(option) })
                 }
             }
         }
@@ -530,7 +553,7 @@ private fun validatedBackup(payload: String): JSONObject {
     require(profile.has("targetKg"))
     if (!profile.isNull("targetKg")) require(profile.getDouble("targetKg").let { it.isFinite() && it > 0 })
     val settings = backup.getJSONObject("settings")
-    require(settings.getString("appearance") in listOf("System", "Light", "Dark"))
+    require(settings.getString("appearance") in listOf("System", "Light", "Dark", "AMOLED Black"))
     require(settings.getString("weightUnit") in listOf("kg", "lb", "st + lb"))
     val history = backup.getJSONArray("fastingHistory")
     for (i in 0 until history.length()) {
@@ -542,6 +565,16 @@ private fun validatedBackup(payload: String): JSONObject {
     for (i in 0 until weights.length()) {
         val row = weights.getJSONObject(i)
         require(row.getLong("at") > 0 && row.getDouble("kg").let { it.isFinite() && it > 0 })
+    }
+    if (settings.has("calorieGoal")) require(settings.getInt("calorieGoal") >= 0)
+    if (backup.has("mealHistory")) {
+        val meals = backup.getJSONArray("mealHistory")
+        for (i in 0 until meals.length()) {
+            val row = meals.getJSONObject(i)
+            require(row.getLong("at") > 0 && row.getString("name").length in 1..160)
+            require(row.has("calories"))
+            if (!row.isNull("calories")) require(row.getDouble("calories").let { it.isFinite() && it >= 0 })
+        }
     }
     require(backup.has("activeFast"))
     if (!backup.isNull("activeFast")) {
