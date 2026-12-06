@@ -275,8 +275,8 @@ class MainActivity : ComponentActivity() {
                             val greeting = when (hour) {
                                 in 5..11 -> "Good morning"
                                 in 12..17 -> "Good afternoon"
-                                in 18..22 -> "Good evening"
-                                else -> "Hello"
+                                in 18..21 -> "Good evening"
+                                else -> "Good night"
                             }
                             Text(if (profileName.isBlank()) greeting else "$greeting, $profileName",
                                 style = MaterialTheme.typography.headlineLarge)
