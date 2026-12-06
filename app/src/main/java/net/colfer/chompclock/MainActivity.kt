@@ -37,6 +37,8 @@ class MainActivity : ComponentActivity() {
             var section by rememberSaveable { mutableStateOf("Fast") }
             var unit by remember { mutableStateOf(local.getString("weight_unit", "kg") ?: "kg") }
             var weights by remember { mutableStateOf(JSONArray(local.getString("weights", "[]") ?: "[]")) }
+            var profileName by remember { mutableStateOf(local.getString("profile_name", "") ?: "") }
+            var profileTarget by remember { mutableStateOf(local.getString("profile_target_kg", null)?.toDoubleOrNull()) }
             val context = LocalContext.current
             val dark = theme == "Dark" || (theme == "System" && isSystemInDarkTheme())
             val scheme = if (Build.VERSION.SDK_INT >= 31) {
@@ -76,7 +78,7 @@ class MainActivity : ComponentActivity() {
                 Scaffold(
                     bottomBar = {
                         NavigationBar {
-                            for ((label, symbol) in listOf("Fast" to "◷", "Weight" to "↗", "Settings" to "⚙")) {
+                            for ((label, symbol) in listOf("Fast" to "◷", "Weight" to "↗", "Profile" to "◎", "Settings" to "⚙")) {
                                 NavigationBarItem(
                                     selected = section == label,
                                     onClick = { section = label },
@@ -92,6 +94,17 @@ class MainActivity : ComponentActivity() {
                             weights = next
                             local.edit().putString("weights", next.toString()).apply()
                         }
+                        "Profile" -> ProfileScreen(
+                            Modifier.padding(insets), unit, profileName, profileTarget,
+                            latest = if (weights.length() == 0) null else weights.getJSONObject(weights.length()-1).getDouble("kg"),
+                            onLogWeight = { section = "Weight" },
+                            onSave = { name, target ->
+                                profileName = name
+                                profileTarget = target
+                                val changes = local.edit().putString("profile_name", name)
+                                if (target == null) changes.remove("profile_target_kg") else changes.putString("profile_target_kg", target.toString())
+                                changes.apply()
+                            })
                         "Settings" -> SettingsScreen(Modifier.padding(insets), theme, unit,
                             onTheme = { theme = it; local.edit().putString("theme", it).apply() },
                             onUnit = { unit = it; local.edit().putString("weight_unit", it).apply() })
@@ -316,6 +329,74 @@ private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, o
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ProfileScreen(
+    modifier: Modifier, unit: String, savedName: String, targetKg: Double?, latest: Double?,
+    onLogWeight: () -> Unit, onSave: (String, Double?) -> Unit
+) {
+    var name by rememberSaveable(savedName) { mutableStateOf(savedName) }
+    val tenths = targetKg?.let { WeightUnits.stoneDisplayTenthsOfPound(it) }
+    var amount by rememberSaveable(unit, targetKg) {
+        mutableStateOf(when {
+            targetKg == null -> ""
+            unit == "st + lb" -> (tenths!! / 140).toString()
+            unit == "lb" -> WeightUnits.kgToPounds(targetKg).toString()
+            else -> targetKg.toString()
+        })
+    }
+    var pounds by rememberSaveable(unit, targetKg) {
+        mutableStateOf(if (unit == "st + lb" && tenths != null) ((tenths % 140) / 10.0).toString() else "")
+    }
+    var saved by rememberSaveable { mutableStateOf(false) }
+    val empty = amount.isBlank() && (unit != "st + lb" || pounds.isBlank())
+    val target = try {
+        when (unit) {
+            "st + lb" -> WeightUnits.stoneToKg(amount.trim().ifEmpty { "0" }.toInt(), pounds.trim().ifEmpty { "0" }.toDouble())
+            "lb" -> WeightUnits.poundsToKg(amount.trim().toDouble())
+            else -> amount.trim().toDouble()
+        }.takeIf { it.isFinite() && it > 0 }
+    } catch (_: IllegalArgumentException) { null }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("Profile", style = MaterialTheme.typography.headlineLarge)
+            Text("Optional details, stored only on this phone.")
+        }
+        item {
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Latest weight", style = MaterialTheme.typography.titleMedium)
+                    Text(latest?.let { displayWeight(it, unit) } ?: "No entries yet.")
+                    TextButton(onClick = onLogWeight) { Text("Log weight") }
+                }
+            }
+        }
+        item {
+            OutlinedTextField(name, { if (it.length <= 80) name = it; saved = false },
+                Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
+        }
+        item {
+            Text("Target weight (optional)", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(amount, { amount = it; saved = false }, Modifier.weight(1f),
+                    label = { Text(if (unit == "st + lb") "Stone" else unit) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = if (unit == "st + lb") KeyboardType.Number else KeyboardType.Decimal))
+                if (unit == "st + lb") OutlinedTextField(pounds, { pounds = it; saved = false },
+                    Modifier.weight(1f), label = { Text("Pounds") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            }
+            if (!empty && target == null) Text(
+                if (unit == "st + lb") "Enter a positive weight with fewer than 14 pounds." else "Enter a positive weight.",
+                color = MaterialTheme.colorScheme.error)
+            if (targetKg != null) TextButton(onClick = { amount = ""; pounds = ""; saved = false }) { Text("Clear target") }
+            Button(enabled = empty || target != null, onClick = {
+                onSave(name.trim(), if (empty) null else target)
+                saved = true
+            }) { Text("Save profile") }
+            if (saved) Text("Profile saved.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
