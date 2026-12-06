@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -32,6 +34,9 @@ class MainActivity : ComponentActivity() {
         val local = getSharedPreferences("chomp_clock", MODE_PRIVATE)
         setContent {
             var theme by remember { mutableStateOf(local.getString("theme", "System") ?: "System") }
+            var section by rememberSaveable { mutableStateOf("Fast") }
+            var unit by remember { mutableStateOf(local.getString("weight_unit", "kg") ?: "kg") }
+            var weights by remember { mutableStateOf(JSONArray(local.getString("weights", "[]") ?: "[]")) }
             val context = LocalContext.current
             val dark = theme == "Dark" || (theme == "System" && isSystemInDarkTheme())
             val scheme = if (Build.VERSION.SDK_INT >= 31) {
@@ -68,9 +73,30 @@ class MainActivity : ComponentActivity() {
                         confirmButton = { TextButton(onClick = { finish(System.currentTimeMillis()); confirm = false }) { Text("End fast") } }
                     )
                 }
-                Surface(Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize().safeDrawingPadding(),
+                Scaffold(
+                    bottomBar = {
+                        NavigationBar {
+                            for ((label, symbol) in listOf("Fast" to "◷", "Weight" to "↗", "Settings" to "⚙")) {
+                                NavigationBarItem(
+                                    selected = section == label,
+                                    onClick = { section = label },
+                                    icon = { Text(symbol, style = MaterialTheme.typography.titleLarge) },
+                                    label = { Text(label) }
+                                )
+                            }
+                        }
+                    }
+                ) { insets ->
+                    when (section) {
+                        "Weight" -> WeightScreen(Modifier.padding(insets), unit, weights) { next ->
+                            weights = next
+                            local.edit().putString("weights", next.toString()).apply()
+                        }
+                        "Settings" -> SettingsScreen(Modifier.padding(insets), theme, unit,
+                            onTheme = { theme = it; local.edit().putString("theme", it).apply() },
+                            onUnit = { unit = it; local.edit().putString("weight_unit", it).apply() })
+                        else -> LazyColumn(
+                        modifier = Modifier.fillMaxSize().padding(insets),
                         contentPadding = PaddingValues(20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
@@ -142,14 +168,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
-                        item {
-                            Text("Appearance", style = MaterialTheme.typography.titleMedium)
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                for (option in listOf("System", "Light", "Dark")) {
-                                    FilterChip(theme == option, { theme = option; local.edit().putString("theme", option).apply() },
-                                        label = { Text(option) })
-                                }
-                            }
                         }
                     }
                 }
@@ -161,4 +179,143 @@ class MainActivity : ComponentActivity() {
 private fun clock(ms: Long): String {
     val seconds = (ms + 999L) / 1000L
     return String.format(Locale.UK, "%02d:%02d:%02d", seconds / 3600L, (seconds / 60L) % 60L, seconds % 60L)
+}
+
+@Composable
+private fun SettingsScreen(modifier: Modifier, theme: String, unit: String, onTheme: (String) -> Unit, onUnit: (String) -> Unit) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Text("Settings", style = MaterialTheme.typography.headlineLarge) }
+        item {
+            Text("Weight units", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in listOf("kg", "lb", "st + lb")) {
+                    FilterChip(unit == option, { onUnit(option) }, label = { Text(option) })
+                }
+            }
+            Text("Changes how weights are entered and shown. Saved measurements stay the same.")
+        }
+        item {
+            Text("Appearance", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in listOf("System", "Light", "Dark")) {
+                    FilterChip(theme == option, { onTheme(option) }, label = { Text(option) })
+                }
+            }
+        }
+    }
+}
+
+private fun displayWeight(kg: Double, unit: String): String = when(unit) {
+    "lb" -> String.format(Locale.UK, "%.1f lb", WeightUnits.kgToPounds(kg))
+    "st + lb" -> {
+        val p = WeightUnits.stoneDisplayTenthsOfPound(kg)
+        String.format(Locale.UK, "%d st %.1f lb", p / 140, (p % 140) / 10.0)
+    }
+    else -> String.format(Locale.UK, "%.1f kg", kg)
+}
+
+@Composable
+private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, onSave: (JSONArray) -> Unit) {
+    var primary by rememberSaveable(unit) { mutableStateOf("") }
+    var secondary by rememberSaveable(unit) { mutableStateOf("") }
+    var editing by rememberSaveable(unit) { mutableIntStateOf(-1) }
+    var deleting by rememberSaveable { mutableIntStateOf(-1) }
+    fun loadEntry(index: Int) {
+        val kg = records.getJSONObject(index).getDouble("kg")
+        when (unit) {
+            "st + lb" -> {
+                val tenths = WeightUnits.stoneDisplayTenthsOfPound(kg)
+                primary = (tenths / 140).toString()
+                secondary = ((tenths % 140) / 10.0).toString()
+            }
+            "lb" -> primary = WeightUnits.kgToPounds(kg).toString()
+            else -> primary = kg.toString()
+        }
+        editing = index
+    }
+    val kg = try {
+        when (unit) {
+            "st + lb" -> WeightUnits.stoneToKg(primary.trim().toInt(), secondary.trim().ifEmpty { "0" }.toDouble())
+            "lb" -> WeightUnits.poundsToKg(primary.trim().toDouble())
+            else -> primary.trim().toDouble()
+        }.takeIf { it.isFinite() && it > 0 }
+    } catch (_: IllegalArgumentException) { null }
+    if (deleting in 0 until records.length()) {
+        AlertDialog(onDismissRequest = { deleting = -1 }, title = { Text("Delete this entry?") },
+            dismissButton = { TextButton(onClick = { deleting = -1 }) { Text("Keep entry") } },
+            confirmButton = { TextButton(onClick = {
+                val next = JSONArray(records.toString())
+                next.remove(deleting)
+                onSave(next)
+                deleting = -1
+                editing = -1
+                primary = ""
+                secondary = ""
+            }) { Text("Delete") } })
+    }
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item {
+            Text("Weight", style = MaterialTheme.typography.headlineLarge)
+            Text("Entries stay on this device. Change units in Settings.")
+        }
+        item {
+            ElevatedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(if (editing >= 0) "Edit entry" else "Log weight", style = MaterialTheme.typography.titleMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(primary, { primary = it }, Modifier.weight(1f),
+                            label = { Text(if (unit == "st + lb") "Stone" else unit) }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = if (unit == "st + lb") KeyboardType.Number else KeyboardType.Decimal))
+                        if (unit == "st + lb") {
+                            OutlinedTextField(secondary, { secondary = it }, Modifier.weight(1f),
+                                label = { Text("Pounds") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                        }
+                    }
+                    if (unit == "st + lb") Text("Enter 0 to under 14 pounds.", style = MaterialTheme.typography.bodySmall)
+                    Button(enabled = kg != null, onClick = {
+                        val mass = kg ?: return@Button
+                        val next = JSONArray(records.toString())
+                        val date = if (editing >= 0) records.getJSONObject(editing).getLong("at") else System.currentTimeMillis()
+                        val record = JSONObject().put("kg",mass).put("at",date)
+                        if (editing >= 0) next.put(editing, record) else next.put(record)
+                        onSave(next)
+                        primary = ""
+                        secondary = ""
+                        editing = -1
+                    }) { Text("Save weight") }
+                    if (editing >= 0) TextButton(onClick = { editing = -1; primary = ""; secondary = "" }) { Text("Cancel edit") }
+                }
+            }
+        }
+        if (records.length() > 1) item {
+            val recent = (maxOf(0, records.length()-30) until records.length()).map { records.getJSONObject(it).getDouble("kg") }
+            val low = recent.min()
+            val span = (recent.max() - low).coerceAtLeast(0.1)
+            val tint = MaterialTheme.colorScheme.primary
+            Text("Recent trend", style = MaterialTheme.typography.titleMedium)
+            Canvas(Modifier.fillMaxWidth().height(100.dp).padding(vertical = 8.dp)) {
+                val dots = recent.mapIndexed { i, value ->
+                    Offset(5.dp.toPx() + (size.width-10.dp.toPx()) * i/(recent.size-1),
+                        size.height - ((value-low)/span).toFloat() * size.height)
+                }
+                dots.zipWithNext().forEach { (a,b) -> drawLine(tint,a,b,strokeWidth=2.dp.toPx()) }
+                dots.forEach { drawCircle(tint,radius=3.dp.toPx(),center=it) }
+            }
+        }
+        item { Text("History", style = MaterialTheme.typography.titleLarge) }
+        if (records.length() == 0) item { Text("No weights logged yet.") }
+        items((0 until records.length()).reversed().toList()) { index ->
+            val record = records.getJSONObject(index)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(displayWeight(record.getDouble("kg"),unit), style = MaterialTheme.typography.titleMedium)
+                    Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(record.getLong("at"))))
+                    Row {
+                        TextButton(onClick = { loadEntry(index) }) { Text("Edit") }
+                        TextButton(onClick = { deleting = index }) { Text("Delete") }
+                    }
+                }
+            }
+        }
+    }
 }
