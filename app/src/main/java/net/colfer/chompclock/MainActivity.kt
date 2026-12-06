@@ -3,6 +3,8 @@ package net.colfer.chompclock
 import android.os.Bundle
 import android.os.Build
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
@@ -49,6 +51,27 @@ class MainActivity : ComponentActivity() {
                 var end by remember { mutableLongStateOf(local.getLong("end", 0)) }
                 var history by remember { mutableStateOf(JSONArray(local.getString("history", "[]") ?: "[]")) }
                 var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                var exportStatus by remember { mutableStateOf<String?>(null) }
+                val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+                    if (uri != null) {
+                        exportStatus = try {
+                            val backup = JSONObject()
+                                .put("schemaVersion", 1)
+                                .put("exportedAtEpochMillis", System.currentTimeMillis())
+                                .put("profile", JSONObject().put("name", profileName).put("targetKg", profileTarget ?: JSONObject.NULL))
+                                .put("settings", JSONObject().put("appearance", theme).put("weightUnit", unit))
+                                .put("fastingHistory", history)
+                                .put("weightHistory", weights)
+                                .put("activeFast", if (start == 0L) JSONObject.NULL else JSONObject().put("start", start).put("end", end))
+                            val stream = context.contentResolver.openOutputStream(uri)
+                                ?: throw java.io.IOException("Could not open the file")
+                            stream.bufferedWriter(Charsets.UTF_8).use { it.write(backup.toString(2)) }
+                            "Backup saved."
+                        } catch (_: Exception) {
+                            "Couldn’t save the backup. Try a different folder."
+                        }
+                    }
+                }
                 var selected by rememberSaveable { mutableIntStateOf(16) }
                 var hours by rememberSaveable { mutableStateOf("16") }
                 var minutes by rememberSaveable { mutableStateOf("0") }
@@ -107,7 +130,14 @@ class MainActivity : ComponentActivity() {
                             })
                         "Settings" -> SettingsScreen(Modifier.padding(insets), theme, unit,
                             onTheme = { theme = it; local.edit().putString("theme", it).apply() },
-                            onUnit = { unit = it; local.edit().putString("weight_unit", it).apply() })
+                            onUnit = { unit = it; local.edit().putString("weight_unit", it).apply() },
+                            onExport = {
+                                exportStatus = null
+                                val date = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date())
+                                try { export.launch("chomp-clock-backup-$date.json") }
+                                catch (_: Exception) { exportStatus = "Couldn’t open the file picker." }
+                            },
+                            exportStatus = exportStatus)
                         else -> LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(insets),
                         contentPadding = PaddingValues(20.dp),
@@ -195,7 +225,10 @@ private fun clock(ms: Long): String {
 }
 
 @Composable
-private fun SettingsScreen(modifier: Modifier, theme: String, unit: String, onTheme: (String) -> Unit, onUnit: (String) -> Unit) {
+private fun SettingsScreen(
+    modifier: Modifier, theme: String, unit: String, onTheme: (String) -> Unit, onUnit: (String) -> Unit,
+    onExport: () -> Unit, exportStatus: String?
+) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Settings", style = MaterialTheme.typography.headlineLarge) }
         item {
@@ -214,6 +247,12 @@ private fun SettingsScreen(modifier: Modifier, theme: String, unit: String, onTh
                     FilterChip(theme == option, { onTheme(option) }, label = { Text(option) })
                 }
             }
+        }
+        item {
+            Text("Backup", style = MaterialTheme.typography.titleMedium)
+            Text("Save a copy of your logs, profile, and settings. The JSON file contains personal data and isn’t encrypted.")
+            OutlinedButton(onClick = onExport) { Text("Export backup") }
+            exportStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
 }
