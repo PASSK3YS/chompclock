@@ -27,5 +27,5 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("chomp-clock-v0.2.0-test.apk") != null' | grep -qx true
           else
-            gh release create "$tag" "$dir/chomp-clock-v0.2.0-test.apk" --repo "$GITHUB_REPOSITORY" --target 295813f963594166724b84d370480f21c247f86607dde5f822354b8cd8a5a724 --prerelease --title "Chomp Clock 0.2.0 test build" --notes "Adds local weight logging and trends, a profile and optional goal, kg/lb/st + lb settings, JSON backup and restore, and improved system icon contrast. Meal logging is not yet included. This is a test APK."
+            gh release create "$tag" "$dir/chomp-clock-v0.2.0-test.apk" --repo "$GITHUB_REPOSITORY" --target main --prerelease --title "Chomp Clock 0.2.0 test build" --notes "Adds local weight logging and trends, a profile and optional goal, kg/lb/st + lb settings, JSON backup and restore, and improved system icon contrast. Meal logging is not yet included. This is a test APK."
           fi
