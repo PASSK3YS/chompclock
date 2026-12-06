@@ -32,9 +32,17 @@ import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
+    private var notificationAction by mutableIntStateOf(0)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == FastNotification.END_FAST) notificationAction++
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null && intent?.action == FastNotification.END_FAST) notificationAction++
         val local = getSharedPreferences("chomp_clock", MODE_PRIVATE)
         setContent {
             var theme by remember { mutableStateOf(local.getString("theme", "System") ?: "System") }
@@ -168,6 +176,23 @@ class MainActivity : ComponentActivity() {
                 var confirm by rememberSaveable { mutableStateOf(false) }
                 val duration = if (selected > 0) selected * 3_600_000L else FastMath.duration(hours, minutes)
                 val remaining = FastMath.remaining(end, now)
+                var handledAction by rememberSaveable { mutableIntStateOf(0) }
+                val askNotifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                    if (granted && start > 0) FastNotification.show(context, end)
+                }
+                LaunchedEffect(start, end, remaining > 0) {
+                    if (start > 0 && end > start) FastNotification.show(context, end)
+                    else FastNotification.cancel(context)
+                }
+                LaunchedEffect(notificationAction) {
+                    if (notificationAction > handledAction) {
+                        handledAction = notificationAction
+                        if (start > 0) {
+                            section = "Fast"
+                            confirm = true
+                        }
+                    }
+                }
                 LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
                 fun finish(at: Long) {
                     if (start <= 0) return
@@ -182,7 +207,7 @@ class MainActivity : ComponentActivity() {
                 if (confirm && start > 0) {
                     AlertDialog(
                         onDismissRequest = { confirm = false },
-                        title = { Text("End this fast?") },
+                        title = { Text(if (remaining > 0) "End this fast?" else "Save this fast?") },
                         text = { Text("Your elapsed time will be saved in History.") },
                         dismissButton = { TextButton(onClick = { confirm = false }) { Text("Keep going") } },
                         confirmButton = { TextButton(onClick = { finish(System.currentTimeMillis()); confirm = false }) { Text("End fast") } }
@@ -296,6 +321,11 @@ class MainActivity : ComponentActivity() {
                                     start = now
                                     end = now + duration
                                     local.edit().putLong("start",start).putLong("end",end).apply()
+                                    if (Build.VERSION.SDK_INT >= 33 && !FastNotification.permitted(context)
+                                        && !local.getBoolean("asked_notifications", false)) {
+                                        local.edit().putBoolean("asked_notifications", true).apply()
+                                        askNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                                    }
                                 }
                             }) { Text(if(start == 0L) "Start fast" else if(remaining > 0) "End fast" else "Save fast") }
                         }
