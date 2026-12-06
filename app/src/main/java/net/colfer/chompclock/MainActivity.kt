@@ -5,6 +5,7 @@ import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.WindowCompat
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.Canvas
@@ -43,6 +44,12 @@ class MainActivity : ComponentActivity() {
             var profileTarget by remember { mutableStateOf(local.getString("profile_target_kg", null)?.toDoubleOrNull()) }
             val context = LocalContext.current
             val dark = theme == "Dark" || (theme == "System" && isSystemInDarkTheme())
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
             val scheme = if (Build.VERSION.SDK_INT >= 31) {
                 if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             } else if (dark) darkColorScheme() else lightColorScheme()
