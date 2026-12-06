@@ -271,8 +271,16 @@ class MainActivity : ComponentActivity() {
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         item {
-                            Text("Chomp Clock", style = MaterialTheme.typography.headlineLarge)
-                            Text("Private • on this phone", style = MaterialTheme.typography.bodyMedium)
+                            val hour = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault()).hour
+                            val greeting = when (hour) {
+                                in 5..11 -> "Good morning"
+                                in 12..17 -> "Good afternoon"
+                                in 18..22 -> "Good evening"
+                                else -> "Hello"
+                            }
+                            Text(if (profileName.isBlank()) greeting else "$greeting, $profileName",
+                                style = MaterialTheme.typography.headlineLarge)
+                            Text("Chomp Clock • Private on this phone", style = MaterialTheme.typography.bodyMedium)
                         }
                         item {
                             ElevatedCard(Modifier.fillMaxWidth()) {
