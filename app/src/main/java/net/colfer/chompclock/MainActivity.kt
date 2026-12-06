@@ -51,6 +51,7 @@ class MainActivity : ComponentActivity() {
                 var end by remember { mutableLongStateOf(local.getLong("end", 0)) }
                 var history by remember { mutableStateOf(JSONArray(local.getString("history", "[]") ?: "[]")) }
                 var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+                var pendingImport by remember { mutableStateOf<JSONObject?>(null) }
                 var exportStatus by remember { mutableStateOf<String?>(null) }
                 val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
                     if (uri != null) {
@@ -71,6 +72,72 @@ class MainActivity : ComponentActivity() {
                             "Couldn’t save the backup. Try a different folder."
                         }
                     }
+                }
+                val importBackup = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    if (uri != null) {
+                        exportStatus = null
+                        try {
+                            val stream = context.contentResolver.openInputStream(uri)
+                                ?: throw java.io.IOException("Could not read the file")
+                            val payload = stream.use { input ->
+                                val output = java.io.ByteArrayOutputStream()
+                                val buffer = ByteArray(8192)
+                                while (true) {
+                                    val n = input.read(buffer)
+                                    if (n < 0) break
+                                    require(output.size() + n <= 4 * 1024 * 1024)
+                                    output.write(buffer, 0, n)
+                                }
+                                output.toString("UTF-8")
+                            }
+                            pendingImport = validatedBackup(payload)
+                        } catch (_: Exception) {
+                            exportStatus = "Couldn’t read a valid Chomp Clock backup. No data changed."
+                        }
+                    }
+                }
+                pendingImport?.let { backup ->
+                    AlertDialog(
+                        onDismissRequest = { pendingImport = null },
+                        title = { Text("Restore backup?") },
+                        text = {
+                            Text("Restore " + backup.getJSONArray("fastingHistory").length() + " fasts and " +
+                                backup.getJSONArray("weightHistory").length() +
+                                " weight entries. This replaces existing logs, profile and settings on this phone.")
+                        },
+                        dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("Cancel") } },
+                        confirmButton = { TextButton(onClick = {
+                            val settings = backup.getJSONObject("settings")
+                            val profile = backup.getJSONObject("profile")
+                            val fast = backup.optJSONObject("activeFast")
+                            val timerStart = fast?.getLong("start") ?: 0L
+                            val timerEnd = fast?.getLong("end") ?: 0L
+                            val newTarget = if (profile.isNull("targetKg")) null else profile.getDouble("targetKg")
+                            val newHistory = backup.getJSONArray("fastingHistory")
+                            val newWeights = backup.getJSONArray("weightHistory")
+                            val newTheme = settings.getString("appearance")
+                            val newUnit = settings.getString("weightUnit")
+                            val newName = profile.getString("name")
+                            val changes = local.edit().putString("history", newHistory.toString())
+                                .putString("weights", newWeights.toString()).putString("theme", newTheme)
+                                .putString("weight_unit", newUnit).putString("profile_name", newName)
+                                .putLong("start", timerStart).putLong("end", timerEnd)
+                            if (newTarget == null) changes.remove("profile_target_kg")
+                            else changes.putString("profile_target_kg", newTarget.toString())
+                            changes.apply()
+                            history = newHistory
+                            weights = newWeights
+                            theme = newTheme
+                            unit = newUnit
+                            profileName = newName
+                            profileTarget = newTarget
+                            start = timerStart
+                            end = timerEnd
+                            now = System.currentTimeMillis()
+                            pendingImport = null
+                            exportStatus = "Backup restored."
+                        }) { Text("Replace with backup") } }
+                    )
                 }
                 var selected by rememberSaveable { mutableIntStateOf(16) }
                 var hours by rememberSaveable { mutableStateOf("16") }
@@ -135,6 +202,11 @@ class MainActivity : ComponentActivity() {
                                 exportStatus = null
                                 val date = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.UK).format(Date())
                                 try { export.launch("chomp-clock-backup-$date.json") }
+                                catch (_: Exception) { exportStatus = "Couldn’t open the file picker." }
+                            },
+                            onImport = {
+                                exportStatus = null
+                                try { importBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                                 catch (_: Exception) { exportStatus = "Couldn’t open the file picker." }
                             },
                             exportStatus = exportStatus)
@@ -227,7 +299,7 @@ private fun clock(ms: Long): String {
 @Composable
 private fun SettingsScreen(
     modifier: Modifier, theme: String, unit: String, onTheme: (String) -> Unit, onUnit: (String) -> Unit,
-    onExport: () -> Unit, exportStatus: String?
+    onExport: () -> Unit, onImport: () -> Unit, exportStatus: String?
 ) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Settings", style = MaterialTheme.typography.headlineLarge) }
@@ -251,7 +323,10 @@ private fun SettingsScreen(
         item {
             Text("Backup", style = MaterialTheme.typography.titleMedium)
             Text("Save a copy of your logs, profile, and settings. The JSON file contains personal data and isn’t encrypted.")
-            OutlinedButton(onClick = onExport) { Text("Export backup") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onExport) { Text("Export backup") }
+                OutlinedButton(onClick = onImport) { Text("Import backup") }
+            }
             exportStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
     }
@@ -438,4 +513,33 @@ private fun ProfileScreen(
             if (saved) Text("Profile saved.", style = MaterialTheme.typography.bodySmall)
         }
     }
+}
+
+private fun validatedBackup(payload: String): JSONObject {
+    val backup = JSONObject(payload)
+    require(backup.getInt("schemaVersion") == 1)
+    val profile = backup.getJSONObject("profile")
+    require(profile.getString("name").length <= 80)
+    require(profile.has("targetKg"))
+    if (!profile.isNull("targetKg")) require(profile.getDouble("targetKg").let { it.isFinite() && it > 0 })
+    val settings = backup.getJSONObject("settings")
+    require(settings.getString("appearance") in listOf("System", "Light", "Dark"))
+    require(settings.getString("weightUnit") in listOf("kg", "lb", "st + lb"))
+    val history = backup.getJSONArray("fastingHistory")
+    for (i in 0 until history.length()) {
+        val row = history.getJSONObject(i)
+        require(row.getLong("start") > 0 && row.getLong("actual") >= 0 && row.getLong("target") > 0)
+        row.getBoolean("completed")
+    }
+    val weights = backup.getJSONArray("weightHistory")
+    for (i in 0 until weights.length()) {
+        val row = weights.getJSONObject(i)
+        require(row.getLong("at") > 0 && row.getDouble("kg").let { it.isFinite() && it > 0 })
+    }
+    require(backup.has("activeFast"))
+    if (!backup.isNull("activeFast")) {
+        val fast = backup.getJSONObject("activeFast")
+        require(fast.getLong("start") > 0 && fast.getLong("end") > fast.getLong("start"))
+    }
+    return backup
 }
