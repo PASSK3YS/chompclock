@@ -1,4 +1,4 @@
-name: Publish first test APK
+name: Publish Chomp Clock test APK
 on:
   push:
     branches: [main]
@@ -18,14 +18,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.0-test
+          tag=v0.2.0-test
           dir="$(mktemp -d)"
-          gh run download 47714372584 --repo "$GITHUB_REPOSITORY" --name chomp-clock-debug-apk --dir "$dir"
+          gh run download 47715541437 --repo "$GITHUB_REPOSITORY" --name chomp-clock-debug-apk --dir "$dir"
           test -s "$dir/app-debug.apk"
           unzip -tq "$dir/app-debug.apk"
-          mv "$dir/app-debug.apk" "$dir/chomp-clock-v0.1.0-test.apk"
+          mv "$dir/app-debug.apk" "$dir/chomp-clock-v0.2.0-test.apk"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("chomp-clock-v0.1.0-test.apk") != null' | grep -qx true
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("chomp-clock-v0.2.0-test.apk") != null' | grep -qx true
           else
-            gh release create "$tag" "$dir/chomp-clock-v0.1.0-test.apk" --repo "$GITHUB_REPOSITORY" --target 82ed2e7648a224fc9f9e52d92b4f7977feea1c8e7127444890d7deeb94322737 --prerelease --title "Chomp Clock 0.1.0 test build" --notes "Direct Android APK for the fasting timer prototype. It includes presets, a custom timer, local history, and light and dark modes. Meal and weight logging are not yet included."
+            gh release create "$tag" "$dir/chomp-clock-v0.2.0-test.apk" --repo "$GITHUB_REPOSITORY" --target 295813f963594166724b84d370480f21c247f86607dde5f822354b8cd8a5a724 --prerelease --title "Chomp Clock 0.2.0 test build" --notes "Adds local weight logging and trends, a profile and optional goal, kg/lb/st + lb settings, JSON backup and restore, and improved system icon contrast. Meal logging is not yet included. This is a test APK."
           fi
