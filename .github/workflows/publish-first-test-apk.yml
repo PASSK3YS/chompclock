@@ -18,14 +18,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.3.0-test
+          tag=v0.3.0-icons-test
           dir="$(mktemp -d)"
-          gh run download 47716984930 --repo "$GITHUB_REPOSITORY" --name chomp-clock-debug-apk --dir "$dir"
+          gh run download 48412595064 --repo "$GITHUB_REPOSITORY" --name chomp-clock-debug-apk --dir "$dir"
           test -s "$dir/app-debug.apk"
           unzip -tq "$dir/app-debug.apk"
-          mv "$dir/app-debug.apk" "$dir/chomp-clock-v0.3.0-test.apk"
+          mv "$dir/app-debug.apk" "$dir/chomp-clock-v0.3.0-icons-test.apk"
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("chomp-clock-v0.3.0-test.apk") != null' | grep -qx true
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("chomp-clock-v0.3.0-icons-test.apk") != null' | grep -qx true
           else
-            gh release create "$tag" "$dir/chomp-clock-v0.3.0-test.apk" --repo "$GITHUB_REPOSITORY" --target main --prerelease --title "Chomp Clock 0.3.0 test build" --notes "Adds Meals with manual logging and barcode lookup, a self-set daily calorie target, AMOLED Black, a fasting countdown notification, and personalised greetings. The camera and food lookup are not yet device-tested. Export a backup before uninstalling if Android rejects the in-place update."
+            gh release create "$tag" "$dir/chomp-clock-v0.3.0-icons-test.apk" --repo "$GITHUB_REPOSITORY" --target 70e2640f7494108f254cf5c28f49321e0afc704a48cfc09a91bbe51cfc071c97 --prerelease --title "Chomp Clock 0.3.0 icon update" --notes "Updates the five bottom navigation icons. Export a backup before uninstalling if Android rejects the in-place update."
           fi
