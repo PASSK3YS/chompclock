@@ -8,7 +8,7 @@ on:
       installed_release:
         description: Release tag whose APK must accept this update
         required: true
-        default: v0.3.2-test
+        default: v0.3.3-test
       start_permanent_signing:
         description: Start the permanent key with 0.3.1 (requires reinstall from 0.3.0)
         type: boolean
@@ -86,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           START_SIGNING: ${{ inputs.start_permanent_signing }}
-          BASELINE: ${{ inputs.installed_release || 'v0.3.2-test' }}
+          BASELINE: ${{ inputs.installed_release || 'v0.3.3-test' }}
           STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}

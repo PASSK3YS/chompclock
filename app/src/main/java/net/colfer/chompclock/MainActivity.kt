@@ -1,6 +1,17 @@
 package net.colfer.chompclock
 
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import android.os.Build
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -53,6 +64,8 @@ class MainActivity : ComponentActivity() {
             var meals by remember { mutableStateOf(JSONArray(local.getString("meals", "[]") ?: "[]")) }
             var calorieGoal by remember { mutableIntStateOf(local.getInt("calorie_goal", 0)) }
             var profileName by remember { mutableStateOf(local.getString("profile_name", "") ?: "") }
+            var details by remember { mutableStateOf(ProfileDetails(local.getString("profile_sex", "") ?: "",
+                local.getString("profile_height_cm", "") ?: "", local.getString("profile_photo", "") ?: "")) }
             var profileTarget by remember { mutableStateOf(local.getString("profile_target_kg", null)?.toDoubleOrNull()) }
             val context = LocalContext.current
             val amoled = theme == "AMOLED Black"
@@ -85,7 +98,8 @@ class MainActivity : ComponentActivity() {
                             val backup = JSONObject()
                                 .put("schemaVersion", 1)
                                 .put("exportedAtEpochMillis", System.currentTimeMillis())
-                                .put("profile", JSONObject().put("name", profileName).put("targetKg", profileTarget ?: JSONObject.NULL))
+                                .put("profile", JSONObject().put("name", profileName).put("targetKg", profileTarget ?: JSONObject.NULL)
+                                    .put("sex", details.sex).put("heightCm", details.height).put("photo", details.photo))
                                 .put("settings", JSONObject().put("appearance", theme).put("weightUnit", unit).put("calorieGoal", calorieGoal))
                                 .put("mealHistory", meals)
                                 .put("fastingHistory", history)
@@ -146,12 +160,14 @@ class MainActivity : ComponentActivity() {
                             val newCalorieGoal = settings.optInt("calorieGoal", 0)
                             val newTheme = settings.getString("appearance")
                             val newUnit = settings.getString("weightUnit")
+                            val newDetails = ProfileDetails.from(profile)
                             val newName = profile.getString("name")
                             val changes = local.edit().putString("history", newHistory.toString())
                                 .putString("weights", newWeights.toString()).putString("meals", newMeals.toString())
                                 .putInt("calorie_goal", newCalorieGoal).putString("theme", newTheme)
                                 .putString("weight_unit", newUnit).putString("profile_name", newName)
                                 .putLong("start", timerStart).putLong("end", timerEnd)
+                            newDetails.write(changes)
                             if (newTarget == null) changes.remove("profile_target_kg")
                             else changes.putString("profile_target_kg", newTarget.toString())
                             changes.apply()
@@ -161,6 +177,7 @@ class MainActivity : ComponentActivity() {
                             calorieGoal = newCalorieGoal
                             theme = newTheme
                             unit = newUnit
+                            details = newDetails
                             profileName = newName
                             profileTarget = newTarget
                             start = timerStart
@@ -247,13 +264,15 @@ class MainActivity : ComponentActivity() {
                             local.edit().putString("weights", next.toString()).apply()
                         }
                         "Profile" -> ProfileScreen(
-                            Modifier.padding(insets), unit, profileName, profileTarget,
+                            Modifier.padding(insets), unit, profileName, profileTarget, details,
                             latest = if (weights.length() == 0) null else weights.getJSONObject(weights.length()-1).getDouble("kg"),
                             onLogWeight = { section = "Weight" },
-                            onSave = { name, target ->
+                            onSave = { name, target, nextDetails ->
+                                details = nextDetails
                                 profileName = name
                                 profileTarget = target
                                 val changes = local.edit().putString("profile_name", name)
+                                nextDetails.write(changes)
                                 if (target == null) changes.remove("profile_target_kg") else changes.putString("profile_target_kg", target.toString())
                                 changes.apply()
                             })
@@ -525,8 +544,8 @@ private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, o
 
 @Composable
 private fun ProfileScreen(
-    modifier: Modifier, unit: String, savedName: String, targetKg: Double?, latest: Double?,
-    onLogWeight: () -> Unit, onSave: (String, Double?) -> Unit
+    modifier: Modifier, unit: String, savedName: String, targetKg: Double?, details: ProfileDetails, latest: Double?,
+    onLogWeight: () -> Unit, onSave: (String, Double?, ProfileDetails) -> Unit
 ) {
     var name by rememberSaveable(savedName) { mutableStateOf(savedName) }
     val tenths = targetKg?.let { WeightUnits.stoneDisplayTenthsOfPound(it) }
@@ -542,6 +561,27 @@ private fun ProfileScreen(
         mutableStateOf(if (unit == "st + lb" && tenths != null) ((tenths % 140) / 10.0).toString() else "")
     }
     var saved by rememberSaveable { mutableStateOf(false) }
+    var sex by rememberSaveable(details.sex) { mutableStateOf(details.sex) }
+    var height by rememberSaveable(details.height) { mutableStateOf(details.height) }
+    var photo by rememberSaveable(details.photo) { mutableStateOf(details.photo) }
+    var error by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) scope.launch {
+            loading = true
+            error = ""
+            try {
+                photo = withContext(Dispatchers.IO) { profileThumbnail(context, uri) }
+                saved = false
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { error = "Couldn’t open that photo. Try another image." }
+            finally { loading = false }
+        }
+    }
+    val portrait = remember(photo) { decodePortrait(photo)?.asImageBitmap() }
+    val heightValid = validHeight(height.trim())
     val empty = amount.isBlank() && (unit != "st + lb" || pounds.isBlank())
     val target = try {
         when (unit) {
@@ -553,7 +593,21 @@ private fun ProfileScreen(
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Profile", style = MaterialTheme.typography.headlineLarge)
-            Text("Optional details, stored only on this phone.")
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                    Box(Modifier.size(80.dp), contentAlignment = Alignment.Center) {
+                        if (portrait != null) Image(portrait, "Profile photo", Modifier.fillMaxSize().clip(CircleShape), contentScale = ContentScale.Crop)
+                        else Text(name.trim().take(1).uppercase().ifEmpty { "•" }, style = MaterialTheme.typography.headlineMedium)
+                    }
+                }
+                Column {
+                    OutlinedButton(onClick = { picker.launch("image/*") }, enabled = !loading) {
+                        Text(if (loading) "Loading…" else if (photo.isEmpty()) "Choose photo" else "Change photo")
+                    }
+                    if (photo.isNotEmpty()) TextButton(onClick = { photo = ""; saved = false }, enabled = !loading) { Text("Remove photo") }
+                }
+            }
+            if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
         item {
             ElevatedCard(Modifier.fillMaxWidth()) {
@@ -569,6 +623,19 @@ private fun ProfileScreen(
                 Modifier.fillMaxWidth(), label = { Text("Name") }, singleLine = true)
         }
         item {
+            Text("Sex (optional)", style = MaterialTheme.typography.titleMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in listOf("Male", "Female")) FilterChip(selected = sex == option,
+                    onClick = { sex = if (sex == option) "" else option; saved = false }, label = { Text(option) })
+            }
+        }
+        item {
+            OutlinedTextField(height, { height = it; saved = false }, Modifier.fillMaxWidth(),
+                label = { Text("Height (cm)") }, singleLine = true, isError = !heightValid,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+            if (!heightValid) Text("Enter a positive height in centimetres.", color = MaterialTheme.colorScheme.error)
+        }
+        item {
             Text("Target weight (optional)", style = MaterialTheme.typography.titleMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(amount, { amount = it; saved = false }, Modifier.weight(1f),
@@ -582,12 +649,56 @@ private fun ProfileScreen(
                 if (unit == "st + lb") "Enter a positive weight with fewer than 14 pounds." else "Enter a positive weight.",
                 color = MaterialTheme.colorScheme.error)
             if (targetKg != null) TextButton(onClick = { amount = ""; pounds = ""; saved = false }) { Text("Clear target") }
-            Button(enabled = empty || target != null, onClick = {
-                onSave(name.trim(), if (empty) null else target)
+            Button(enabled = !loading && heightValid && (empty || target != null), onClick = {
+                onSave(name.trim(), if (empty) null else target, ProfileDetails(sex, height.trim(), photo))
                 saved = true
             }) { Text("Save profile") }
             if (saved) Text("Profile saved.", style = MaterialTheme.typography.bodySmall)
         }
+    }
+}
+
+private data class ProfileDetails(val sex: String, val height: String, val photo: String) {
+    fun write(editor: android.content.SharedPreferences.Editor) {
+        editor.putString("profile_sex", sex).putString("profile_height_cm", height).putString("profile_photo", photo)
+    }
+    companion object {
+        fun from(json: JSONObject) = ProfileDetails(json.optString("sex"), json.optString("heightCm"), json.optString("photo"))
+    }
+}
+
+private fun validHeight(value: String) = value.isEmpty() || value.replace(',', '.').toDoubleOrNull()?.let { it.isFinite() && it > 0 } == true
+
+private fun decodePortrait(data: String): Bitmap? {
+    if (data.isEmpty() || data.length > 180000) return null
+    val bytes = Base64.decode(data, Base64.DEFAULT)
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth !in 1..256 || bounds.outHeight !in 1..256) return null
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+}
+
+private fun profileThumbnail(context: android.content.Context, uri: android.net.Uri): String {
+    val resolver = context.contentResolver
+    val thumb = if (Build.VERSION.SDK_INT >= 29) {
+        resolver.loadThumbnail(uri, android.util.Size(256, 256), null)
+    } else {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        require(bounds.outWidth > 0 && bounds.outHeight > 0)
+        val options = BitmapFactory.Options()
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2
+        options.inSampleSize = sample
+        requireNotNull(resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) })
+    }
+    val side = minOf(thumb.width, thumb.height)
+    val square = Bitmap.createBitmap(thumb, (thumb.width - side) / 2, (thumb.height - side) / 2, side, side)
+    val size = minOf(side, 256)
+    val scaled = Bitmap.createScaledBitmap(square, size, size, true)
+    return java.io.ByteArrayOutputStream().use {
+        check(scaled.compress(Bitmap.CompressFormat.JPEG, 85, it))
+        Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP)
     }
 }
 
@@ -596,6 +707,9 @@ private fun validatedBackup(payload: String): JSONObject {
     require(backup.getInt("schemaVersion") == 1)
     val profile = backup.getJSONObject("profile")
     require(profile.getString("name").length <= 80)
+    val details = ProfileDetails.from(profile)
+    require(details.sex in listOf("", "Male", "Female") && validHeight(details.height))
+    require(details.photo.isEmpty() || decodePortrait(details.photo) != null)
     require(profile.has("targetKg"))
     if (!profile.isNull("targetKg")) require(profile.getDouble("targetKg").let { it.isFinite() && it > 0 })
     val settings = backup.getJSONObject("settings")
