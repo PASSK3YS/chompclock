@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="1254" android:viewportHeight="1254">
+    <group android:pivotX="627" android:pivotY="627" android:scaleX="0.78" android:scaleY="0.78">
+        <!-- The bite and clock hands are transparent so they survive launcher tinting. -->
+        <path android:fillColor="#FFA654" android:fillType="evenOdd"
+            android:pathData="M751,198 C729,232 731,270 754,298 C775,321 803,328 832,320 C817,353 821,387 844,412 C871,440 908,442 938,425 C938,458 951,480 974,496 C1002,513 1030,510 1061,493 C1076,538 1083,583 1083,632 C1083,881 879,1083 627,1083 C375,1083 170,881 170,632 C170,382 375,180 627,180 C670,180 711,186 751,198 Z
+                M591,578 V315 A36,36 0,0 1,663 315 V577 C687,593 700,620 693,648 C686,680 659,702 628,702 C614,702 602,699 591,693 L404,801 A36,36 0,0 1,368 739 L561,628 C563,608 573,589 591,578 Z" />
+    </group>
+</vector>
