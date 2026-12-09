@@ -293,7 +293,14 @@ class MainActivity : ComponentActivity() {
                                 try { importBackup.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
                                 catch (_: Exception) { exportStatus = "Couldn’t open the file picker." }
                             },
-                            exportStatus = exportStatus)
+                            exportStatus = exportStatus,
+                            onReset = {
+                                local.edit().clear().apply()
+                                FastNotification.cancel(context)
+                                startActivity(android.content.Intent(this@MainActivity, MainActivity::class.java).apply {
+                                    flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                })
+                            })
                         else -> LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(insets),
                         contentPadding = PaddingValues(20.dp),
@@ -396,9 +403,24 @@ private fun clock(ms: Long): String {
 @Composable
 private fun SettingsScreen(
     modifier: Modifier, theme: String, unit: String, onTheme: (String) -> Unit, onUnit: (String) -> Unit,
-    onExport: () -> Unit, onImport: () -> Unit, exportStatus: String?
+    onExport: () -> Unit, onImport: () -> Unit, exportStatus: String?, onReset: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Reset Chomp Clock?") },
+            text = { Text("This ends any active fast, deletes your fasting, meal and weight history, removes your profile and photo, and restores default settings. To keep a copy, cancel and export a backup first.") },
+            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
+            confirmButton = {
+                Button(onClick = { confirmReset = false; onReset() },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.error, contentColor = colors.onError)) {
+                    Text("Reset app")
+                }
+            }
+        )
+    }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Settings", modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
@@ -450,6 +472,17 @@ private fun SettingsScreen(
                 FilledTonalButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) { Text("Export backup") }
                 OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Import backup") }
                 exportStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+                color = colors.surfaceContainerLow, border = androidx.compose.foundation.BorderStroke(1.dp, colors.error)) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Danger zone", style = MaterialTheme.typography.titleLarge, color = colors.error)
+                    Text("Erase local data and restore default settings.", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedButton(onClick = { confirmReset = true },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.error)) { Text("Reset app") }
+                }
             }
         }
     }
