@@ -233,6 +233,18 @@ class MainActivity : ComponentActivity() {
                         confirmButton = { TextButton(onClick = { finish(System.currentTimeMillis()); confirm = false }) { Text("End fast") } }
                     )
                 }
+                var deletingFast by rememberSaveable { mutableIntStateOf(-1) }
+                if (deletingFast in 0 until history.length()) {
+                    val entry = history.getJSONObject(deletingFast)
+                    ConfirmEntryDeletion("Delete this fast?", DateFormat.getDateTimeInstance().format(Date(entry.getLong("start"))) +
+                        " · " + clock(entry.getLong("actual")), onCancel = { deletingFast = -1 }) {
+                        val next = JSONArray(history.toString())
+                        next.remove(deletingFast)
+                        local.edit().putString("history", next.toString()).apply()
+                        history = next
+                        deletingFast = -1
+                    }
+                }
                 Scaffold(
                     bottomBar = {
                         NavigationBar {
@@ -303,7 +315,7 @@ class MainActivity : ComponentActivity() {
                             })
                         else -> LazyColumn(
                         modifier = Modifier.fillMaxSize().padding(insets),
-                        contentPadding = PaddingValues(20.dp),
+                        contentPadding = PaddingValues(18.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         item {
@@ -319,7 +331,7 @@ class MainActivity : ComponentActivity() {
                             Text("Chomp Clock • Private on this phone", style = MaterialTheme.typography.bodyMedium)
                         }
                         item {
-                            ElevatedCard(Modifier.fillMaxWidth()) {
+                            AppPanel {
                                 Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(if(start == 0L) "Fasting timer" else if(remaining > 0) "Time remaining" else "Target reached",
                                         style = MaterialTheme.typography.titleMedium)
@@ -379,11 +391,12 @@ class MainActivity : ComponentActivity() {
                         }
                         items((0 until history.length()).reversed().toList()) { i ->
                             val entry = history.getJSONObject(i)
-                            Card(Modifier.fillMaxWidth()) {
+                            AppPanel {
                                 Column(Modifier.padding(14.dp)) {
                                     Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(entry.getLong("start"))))
                                     Text(clock(entry.getLong("actual")) + " / " + clock(entry.getLong("target")) +
                                         if (entry.getBoolean("completed")) "  •  Target reached" else "  •  Ended early")
+                                    DeleteEntryButton { deletingFast = i }
                                 }
                             }
                         }
@@ -491,8 +504,7 @@ private fun SettingsScreen(
 @Composable
 private fun SettingsCard(title: String, icon: Int, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
-        color = colors.surfaceContainerLow, border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant)) {
+    AppPanel {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.padding(bottom = 4.dp)) {
@@ -543,26 +555,25 @@ private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, o
         }.takeIf { it.isFinite() && it > 0 }
     } catch (_: IllegalArgumentException) { null }
     if (deleting in 0 until records.length()) {
-        AlertDialog(onDismissRequest = { deleting = -1 }, title = { Text("Delete this entry?") },
-            dismissButton = { TextButton(onClick = { deleting = -1 }) { Text("Keep entry") } },
-            confirmButton = { TextButton(onClick = {
-                val next = JSONArray(records.toString())
-                next.remove(deleting)
-                onSave(next)
-                deleting = -1
-                editing = -1
-                primary = ""
-                secondary = ""
-            }) { Text("Delete") } })
+        val entry = records.getJSONObject(deleting)
+        ConfirmEntryDeletion("Delete this weigh-in?", displayWeight(entry.getDouble("kg"), unit) + " · " + DateFormat.getDateTimeInstance().format(Date(entry.getLong("at"))), onCancel = { deleting = -1 }) {
+            val next = JSONArray(records.toString())
+            next.remove(deleting)
+            onSave(next)
+            deleting = -1
+            editing = -1
+            primary = ""
+            secondary = ""
+        }
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             TextButton(onClick = onBack) { Text("Back to Profile") }
             Text("Weight", style = MaterialTheme.typography.headlineLarge)
             Text("Entries stay on this device. Change units in Settings.")
         }
         item {
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            AppPanel {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(if (editing >= 0) "Edit entry" else "Log weight", style = MaterialTheme.typography.titleMedium)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -609,13 +620,13 @@ private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, o
         if (records.length() == 0) item { Text("No weights logged yet.") }
         items((0 until records.length()).reversed().toList()) { index ->
             val record = records.getJSONObject(index)
-            Card(Modifier.fillMaxWidth()) {
+            AppPanel {
                 Column(Modifier.padding(14.dp)) {
                     Text(displayWeight(record.getDouble("kg"),unit), style = MaterialTheme.typography.titleMedium)
                     Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM,DateFormat.SHORT).format(Date(record.getLong("at"))))
                     Row {
                         TextButton(onClick = { loadEntry(index) }) { Text("Edit") }
-                        TextButton(onClick = { deleting = index }) { Text("Delete") }
+                        DeleteEntryButton { deleting = index }
                     }
                 }
             }
@@ -671,7 +682,7 @@ private fun ProfileScreen(
             else -> amount.trim().toDouble()
         }.takeIf { it.isFinite() && it > 0 }
     } catch (_: IllegalArgumentException) { null }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Profile", style = MaterialTheme.typography.headlineLarge)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -691,7 +702,7 @@ private fun ProfileScreen(
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
         }
         item {
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            AppPanel {
                 Column(Modifier.padding(16.dp)) {
                     Text("Latest weight", style = MaterialTheme.typography.titleMedium)
                     Text(latest?.let { displayWeight(it, unit) } ?: "No entries yet.")

@@ -68,7 +68,7 @@ internal fun DataScreen(modifier: Modifier, history: JSONArray, meals: JSONArray
         else -> value.roundToInt().let { "${it / 60}h ${it % 60}m" }
     }
     val dateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Text("Data", style = MaterialTheme.typography.headlineLarge) }
         item { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (m in listOf("Fasting", "Calories", "Weight")) FilterChip(metric == m, { metric = m }, label = { Text(m) })
@@ -76,33 +76,37 @@ internal fun DataScreen(modifier: Modifier, history: JSONArray, meals: JSONArray
         item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (n in listOf(7, 30)) FilterChip(count == n, { count = n }, label = { Text("$n days") })
         } }
-        item { Text(when (metric) {
-            "Fasting" -> "Time fasted per day from finished fasts"
-            "Calories" -> "Logged calories per day"
-            else -> "Last weigh-in each day"
-        }, style = MaterialTheme.typography.titleMedium) }
         item {
-            if (values.all { it == null }) Text("No entries in these $count days.")
-            else key(count) {
-                val scroll = rememberLazyListState(initialFirstVisibleItemIndex = selection)
-                LazyRow(state = scroll) {
-                    itemsIndexed(days) { index, day ->
-                        val value = values[index]
-                        val selected = index == selection
-                        Column(Modifier.width(48.dp).selectable(selected = selected) { selection = index }
-                            .semantics { contentDescription = "${day.format(dateFormat)}, ${label(value)}" },
-                            horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.height(120.dp), contentAlignment = Alignment.BottomCenter) {
-                                if (value != null) Spacer(Modifier.width(20.dp).height((116 * value / max).toFloat().coerceAtLeast(2f).dp)
-                                    .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary))
+            AppPanel {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(when (metric) {
+                    "Fasting" -> "Time fasted per day from finished fasts"
+                    "Calories" -> "Logged calories per day"
+                    else -> "Last weigh-in each day"
+                }, style = MaterialTheme.typography.titleMedium)
+                    if (values.all { it == null }) Text("No entries in these $count days.")
+                    else key(count) {
+                        val scroll = rememberLazyListState(initialFirstVisibleItemIndex = selection)
+                        LazyRow(state = scroll) {
+                            itemsIndexed(days) { index, day ->
+                                val value = values[index]
+                                val selected = index == selection
+                                Column(Modifier.width(48.dp).selectable(selected = selected) { selection = index }
+                                    .semantics { contentDescription = "${day.format(dateFormat)}, ${label(value)}" },
+                                    horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Box(Modifier.height(120.dp), contentAlignment = Alignment.BottomCenter) {
+                                        if (value != null) Spacer(Modifier.width(20.dp).height((116 * value / max).toFloat().coerceAtLeast(2f).dp)
+                                            .background(if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary))
+                                    }
+                                    HorizontalDivider()
+                                    Text(day.dayOfMonth.toString(), color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                                }
                             }
-                            HorizontalDivider()
-                            Text(day.dayOfMonth.toString(), color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
                         }
+                        Text("${days[selection].format(dateFormat)} · ${label(values[selection])}", style = MaterialTheme.typography.titleMedium)
+                        Text("Tap a day for details. Swipe to see earlier days.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
-                Text("${days[selection].format(dateFormat)} · ${label(values[selection])}", style = MaterialTheme.typography.titleMedium)
-                Text("Tap a day for details. Swipe to see earlier days.", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

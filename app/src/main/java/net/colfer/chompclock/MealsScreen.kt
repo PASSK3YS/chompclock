@@ -106,13 +106,16 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
             confirmButton = { TextButton(enabled = value != null || goalText.isBlank(), onClick = { onGoal(value ?: 0); goalOpen = false }) { Text("Save") } })
     }
     if (deleting in 0 until meals.length()) {
-        AlertDialog(onDismissRequest = { deleting = -1 }, title = { Text("Delete this meal?") },
-            dismissButton = { TextButton(onClick = { deleting = -1 }) { Text("Keep") } },
-            confirmButton = { TextButton(onClick = {
-                val next = JSONArray(meals.toString()); next.remove(deleting); onChange(next); deleting = -1; clear()
-            }) { Text("Delete") } })
+        val entry = meals.getJSONObject(deleting)
+        ConfirmEntryDeletion("Delete this meal?", entry.getString("name") + " · " + DateFormat.getDateTimeInstance().format(Date(entry.getLong("at"))), onCancel = { deleting = -1 }) {
+            val next = JSONArray(meals.toString())
+            next.remove(deleting)
+            onChange(next)
+            deleting = -1
+            clear()
+        }
     }
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Text("Meals", style = MaterialTheme.typography.headlineLarge)
             Text("Today", style = MaterialTheme.typography.titleMedium)
@@ -124,7 +127,7 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
             }
         }
         item {
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            AppPanel {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (editing >= 0) "Edit meal" else "Log food", style = MaterialTheme.typography.titleMedium)
                     Button(enabled = !loading, onClick = { browsing = true }) { Text("Browse UK foods") }
@@ -172,7 +175,7 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
         if (meals.length() == 0) item { Text("No meals logged yet.") }
         items((0 until meals.length()).reversed().toList()) { index ->
             val row = meals.getJSONObject(index)
-            Card(Modifier.fillMaxWidth()) {
+            AppPanel {
                 Column(Modifier.padding(14.dp)) {
                     Text(row.getString("name"), style = MaterialTheme.typography.titleMedium)
                     if (!row.isNull("calories")) Text("${formatCalories(row.getDouble("calories"))} kcal")
@@ -182,7 +185,7 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
                             clear(); editing = index; name = row.getString("name")
                             calories = if (row.isNull("calories")) "" else row.getDouble("calories").toString()
                         }) { Text("Edit") }
-                        TextButton(onClick = { deleting = index }) { Text("Delete") }
+                        DeleteEntryButton { deleting = index }
                     }
                 }
             }
