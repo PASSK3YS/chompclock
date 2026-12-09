@@ -1,5 +1,8 @@
 name: Publish signed Chomp Clock APK
 on:
+  push:
+    branches: [main]
+    paths: ['release-notes/0.4.4.md']
   workflow_dispatch:
     inputs:
       installed_release:
