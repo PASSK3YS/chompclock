@@ -1,12 +1,5 @@
 name: Android test APK
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'app/**'
-      - '*.gradle.kts'
-      - 'gradle.properties'
-      - '.github/workflows/android-debug.yml'
   workflow_dispatch:
 permissions:
   contents: read
