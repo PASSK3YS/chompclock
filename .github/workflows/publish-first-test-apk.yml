@@ -1,31 +1,111 @@
-name: Publish Chomp Clock test APK
+name: Publish signed Chomp Clock APK
 on:
-  push:
-    branches: [main]
-    paths: ['.github/workflows/publish-first-test-apk.yml']
   workflow_dispatch:
+    inputs:
+      installed_release:
+        description: Release tag whose APK must accept this update
+        required: true
+        default: v0.3.0-test
 permissions:
-  actions: read
   contents: write
 jobs:
   publish:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
-      - name: Publish APK from the successful Android build
+      - name: Check signing configuration
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [[ -z "$STORE" || -z "$PASSWORD" || -z "$KEY_PASSWORD" || -z "$ALIAS" ]]; then
+            echo "::error::Configure the four Android signing secrets with the existing app keystore."
+            exit 1
+          fi
+      - name: Check out the exact build revision
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.3.0-icons-test
-          dir="$(mktemp -d)"
-          gh run download 48412595064 --repo "$GITHUB_REPOSITORY" --name chomp-clock-debug-apk --dir "$dir"
-          test -s "$dir/app-debug.apk"
-          unzip -tq "$dir/app-debug.apk"
-          mv "$dir/app-debug.apk" "$dir/chomp-clock-v0.3.0-icons-test.apk"
-          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | index("chomp-clock-v0.3.0-icons-test.apk") != null' | grep -qx true
+          if [[ "${#GITHUB_SHA}" -eq 64 ]]; then
+            git init --object-format=sha256
           else
-            gh release create "$tag" "$dir/chomp-clock-v0.3.0-icons-test.apk" --repo "$GITHUB_REPOSITORY" --target 70e2640f7494108f254cf5c28f49321e0afc704a48cfc09a91bbe51cfc071c97 --prerelease --title "Chomp Clock 0.3.0 icon update" --notes "Updates the five bottom navigation icons. Export a backup before uninstalling if Android rejects the in-place update."
+            git init --object-format=sha1
           fi
+          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -c protocol.version=2 fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Set up Android SDK
+        shell: bash
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk"
+          if [[ ! -f "$sdk/platforms/android-35/android.jar" || ! -d "$sdk/build-tools/35.0.0" ]]; then
+            manager="$(command -v sdkmanager || true)"
+            if [[ -z "$manager" ]]; then
+              manager="$(find "$sdk/cmdline-tools" -type f -name sdkmanager -print -quit 2>/dev/null || true)"
+            fi
+            if [[ -z "$manager" ]]; then
+              tools_dir="$(mktemp -d)"
+              curl --fail --silent --show-error --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip --output "$tools_dir/tools.zip"
+              unzip -q "$tools_dir/tools.zip" -d "$tools_dir"
+              mkdir -p "$sdk/cmdline-tools"
+              mv "$tools_dir/cmdline-tools" "$sdk/cmdline-tools/chompclock"
+              manager="$sdk/cmdline-tools/chompclock/bin/sdkmanager"
+            fi
+            set +o pipefail
+            yes | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+            set -o pipefail
+            "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Build release APK
+        run: gradle :app:assembleRelease --no-daemon
+      - name: Sign, check update compatibility and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE: ${{ inputs.installed_release }}
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$STORE" | base64 --decode > "$dir/store"
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          gh release download "$BASELINE" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$dir/previous"
+          previous=("$dir"/previous/*.apk)
+          test "${#previous[@]}" -eq 1
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          version_info() { "$build_tools/aapt" dump badging "$1" | sed -n "s/^package: name='\([^']*\)' versionCode='\([^']*\)' versionName='\([^']*\)'.*/\1 \2 \3/p"; }
+          read -r app code version <<< "$(version_info "$unsigned")"
+          read -r old_app old_code _ <<< "$(version_info "${previous[0]}")"
+          [[ "$app" == "$old_app" && "$code" -gt "$old_code" ]]
+          tag="v$version-test"
+          apk="$dir/chomp-clock-$tag.apk"
+          "$build_tools/apksigner" sign --ks "$dir/store" --ks-key-alias "$ALIAS" --ks-pass env:PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" "$unsigned"
+          signer() { "$build_tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
+          current="$(signer "$apk")"
+          previous_cert="$(signer "${previous[0]}")"
+          if [[ -z "$current" || "$current" != "$previous_cert" ]]; then
+            echo "::error::Signing certificate differs from the installed release."
+            exit 1
+          fi
+          gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Chomp Clock $version" --generate-notes
