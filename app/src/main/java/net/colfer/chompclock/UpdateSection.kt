@@ -116,9 +116,8 @@ internal fun UpdateSection() {
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("App updates", style = MaterialTheme.typography.titleMedium)
-        Text("Installed version $installed")
-        OutlinedButton(enabled = !busy, onClick = { check("") }) {
+        Text("Installed version $installed", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        FilledTonalButton(enabled = !busy, onClick = { check("") }) {
             Text(if (busy) "Checking…" else "Check for updates")
         }
         if (status.isNotEmpty()) Text(status)

@@ -28,6 +28,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -396,34 +398,77 @@ private fun SettingsScreen(
     modifier: Modifier, theme: String, unit: String, onTheme: (String) -> Unit, onUnit: (String) -> Unit,
     onExport: () -> Unit, onImport: () -> Unit, exportStatus: String?
 ) {
-    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Text("Settings", style = MaterialTheme.typography.headlineLarge) }
+    val colors = MaterialTheme.colorScheme
+    LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Text("Weight units", style = MaterialTheme.typography.titleMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (option in listOf("kg", "lb", "st + lb")) {
-                    FilterChip(unit == option, { onUnit(option) }, label = { Text(option) })
-                }
-            }
-            Text("Changes how weights are entered and shown. Saved measurements stay the same.")
+            Text("Settings", modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
+                style = MaterialTheme.typography.headlineLarge)
         }
         item {
-            Text("Appearance", style = MaterialTheme.typography.titleMedium)
-            for (options in listOf(listOf("System", "Light", "Dark"), listOf("AMOLED Black"))) {
+            SettingsCard("Appearance", R.drawable.nav_settings) {
+                val themes = listOf("System", "Light", "Dark", "AMOLED Black")
+                for (pair in themes.chunked(2)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        pair.forEach { option ->
+                            val selected = theme == option
+                            Surface(onClick = { onTheme(option) }, modifier = Modifier.weight(1f)
+                                .semantics { this.selected = selected }, shape = MaterialTheme.shapes.medium,
+                                color = if (selected) colors.secondaryContainer else colors.surface,
+                                border = androidx.compose.foundation.BorderStroke(if (selected) 2.dp else 1.dp,
+                                    if (selected) colors.primary else colors.outlineVariant)) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    val swatch = when (option) {
+                                        "Light" -> Color(0xFFF7F5EE)
+                                        "Dark" -> Color(0xFF35353D)
+                                        "AMOLED Black" -> Color.Black
+                                        else -> colors.primaryContainer
+                                    }
+                                    Surface(Modifier.fillMaxWidth().height(20.dp), shape = MaterialTheme.shapes.small,
+                                        color = swatch, border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant)) {}
+                                    Text(option, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            SettingsCard("Weight units", R.drawable.nav_weight) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (option in options) FilterChip(theme == option, { onTheme(option) }, label = { Text(option) })
+                    for (option in listOf("kg", "lb", "st + lb")) {
+                        FilterChip(unit == option, { onUnit(option) }, label = { Text(option) })
+                    }
                 }
             }
         }
-        item { UpdateSection() }
+        item { SettingsCard("App updates", R.drawable.settings_update) { UpdateSection() } }
         item {
-            Text("Backup", style = MaterialTheme.typography.titleMedium)
-            Text("Save a copy of your logs, profile, and settings. The JSON file contains personal data and isn’t encrypted.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onExport) { Text("Export backup") }
-                OutlinedButton(onClick = onImport) { Text("Import backup") }
+            SettingsCard("Backup", R.drawable.settings_backup) {
+                Text("Export or restore your logs and profile. The JSON backup contains unencrypted personal data.",
+                    style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+                FilledTonalButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) { Text("Export backup") }
+                OutlinedButton(onClick = onImport, modifier = Modifier.fillMaxWidth()) { Text("Import backup") }
+                exportStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
-            exportStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCard(title: String, icon: Int, content: @Composable ColumnScope.() -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge,
+        color = colors.surfaceContainerLow, border = androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(bottom = 4.dp)) {
+                Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+                    Icon(painterResource(icon), contentDescription = null, modifier = Modifier.padding(9.dp).size(20.dp))
+                }
+                Text(title, style = MaterialTheme.typography.titleLarge)
+            }
+            content()
         }
     }
 }
