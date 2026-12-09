@@ -237,12 +237,12 @@ class MainActivity : ComponentActivity() {
                             for ((label, iconRes) in listOf(
                                 "Fast" to R.drawable.nav_fast,
                                 "Meals" to R.drawable.nav_meals,
-                                "Weight" to R.drawable.nav_weight,
+                                "Data" to R.drawable.nav_data,
                                 "Profile" to R.drawable.nav_profile,
                                 "Settings" to R.drawable.nav_settings
                             )) {
                                 NavigationBarItem(
-                                    selected = section == label,
+                                    selected = section == label || (label == "Profile" && section == "Weight"),
                                     onClick = { section = label },
                                     icon = { Icon(painterResource(iconRes), contentDescription = null) },
                                     label = { Text(label) }
@@ -259,7 +259,8 @@ class MainActivity : ComponentActivity() {
                             calorieGoal = next
                             local.edit().putInt("calorie_goal", next).apply()
                         })
-                        "Weight" -> WeightScreen(Modifier.padding(insets), unit, weights) { next ->
+                        "Data" -> DataScreen(Modifier.padding(insets), history, meals, weights, unit)
+                        "Weight" -> WeightScreen(Modifier.padding(insets), unit, weights, onBack = { section = "Profile" }) { next ->
                             weights = next
                             local.edit().putString("weights", next.toString()).apply()
                         }
@@ -427,7 +428,7 @@ private fun SettingsScreen(
     }
 }
 
-private fun displayWeight(kg: Double, unit: String): String = when(unit) {
+internal fun displayWeight(kg: Double, unit: String): String = when(unit) {
     "lb" -> String.format(Locale.UK, "%.1f lb", WeightUnits.kgToPounds(kg))
     "st + lb" -> {
         val p = WeightUnits.stoneDisplayTenthsOfPound(kg)
@@ -437,7 +438,8 @@ private fun displayWeight(kg: Double, unit: String): String = when(unit) {
 }
 
 @Composable
-private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, onSave: (JSONArray) -> Unit) {
+private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, onBack: () -> Unit, onSave: (JSONArray) -> Unit) {
+    androidx.activity.compose.BackHandler(onBack = onBack)
     var primary by rememberSaveable(unit) { mutableStateOf("") }
     var secondary by rememberSaveable(unit) { mutableStateOf("") }
     var editing by rememberSaveable(unit) { mutableIntStateOf(-1) }
@@ -477,6 +479,7 @@ private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, o
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
+            TextButton(onClick = onBack) { Text("Back to Profile") }
             Text("Weight", style = MaterialTheme.typography.headlineLarge)
             Text("Entries stay on this device. Change units in Settings.")
         }
@@ -614,7 +617,7 @@ private fun ProfileScreen(
                 Column(Modifier.padding(16.dp)) {
                     Text("Latest weight", style = MaterialTheme.typography.titleMedium)
                     Text(latest?.let { displayWeight(it, unit) } ?: "No entries yet.")
-                    TextButton(onClick = onLogWeight) { Text("Log weight") }
+                    TextButton(onClick = onLogWeight) { Text("Weight log and history") }
                 }
             }
         }

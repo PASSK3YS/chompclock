@@ -43,6 +43,21 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
     var goalText by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var browsing by rememberSaveable { mutableStateOf(false) }
+    fun selectFood(food: FoodMatch) {
+        name = food.name.take(160)
+        calories = food.kcal?.toString() ?: ""
+        perHundred = food.kcal != null
+        portion = ""
+        liquid = food.liquid
+        editing = -1
+        status = if (food.kcal == null) "Food found, but no calories listed. Check the pack."
+            else "Check the pack and enter your portion."
+    }
+    if (browsing) FoodPicker(onClose = { browsing = false }, onSelect = {
+        selectFood(it)
+        browsing = false
+    })
     val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let { barcode ->
             scope.launch {
@@ -53,14 +68,7 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
                     if (food == null) {
                         status = "No match. Use the nutrition label to log it manually."
                     } else {
-                        name = food.name.take(160)
-                        calories = food.kcal?.toString() ?: ""
-                        perHundred = food.kcal != null
-                        portion = ""
-                        liquid = food.liquid
-                        editing = -1
-                        status = if (food.kcal == null) "Food found, but no calories listed. Check the pack."
-                            else "From Open Food Facts. Check the pack and enter your portion."
+                        selectFood(food)
                     }
                 } catch (e: CancellationException) {
                     throw e
@@ -119,6 +127,7 @@ internal fun MealsScreen(modifier: Modifier, meals: JSONArray, goal: Int, onChan
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (editing >= 0) "Edit meal" else "Log food", style = MaterialTheme.typography.titleMedium)
+                    Button(enabled = !loading, onClick = { browsing = true }) { Text("Browse UK foods") }
                     OutlinedButton(enabled = !loading, onClick = {
                         try {
                             scan.launch(ScanOptions().setDesiredBarcodeFormats("EAN_13", "EAN_8", "UPC_A", "UPC_E")
@@ -207,13 +216,101 @@ private fun lookupFood(barcode: String): FoodMatch? {
             JSONObject(text.toString())
         }
         if (response.optInt("status") != 1) return null
-        val product = response.getJSONObject("product")
-        val name = product.optString("product_name_en").trim().ifEmpty { product.optString("product_name").trim() }.ifEmpty { "Barcode $barcode" }
-        val brand = product.optString("brands").trim()
-        val kcal = product.optJSONObject("nutriments")?.optDouble("energy-kcal_100g")
-            ?.takeIf { it.isFinite() && it >= 0 }
-        return FoodMatch(if (brand.isEmpty()) name else "$name · $brand", kcal, product.optString("nutrition_data_per") == "100ml")
+        return foodMatch(response.getJSONObject("product"), "Barcode $barcode")
     } finally {
         connection.disconnect()
     }
+}
+
+private fun foodMatch(product: JSONObject, fallback: String): FoodMatch {
+    val name = product.optString("product_name_en").trim().ifEmpty { product.optString("product_name").trim() }.ifEmpty { fallback }
+    val brand = product.optString("brands").trim()
+    val kcal = product.optJSONObject("nutriments")?.optDouble("energy-kcal_100g")
+        ?.takeIf { it.isFinite() && it >= 0 }
+    return FoodMatch(if (brand.isEmpty()) name else "$name · $brand", kcal, product.optString("nutrition_data_per") == "100ml")
+
+}
+
+private val supermarkets = listOf("All shops", "Tesco", "Sainsbury's", "Asda", "Aldi", "Lidl", "Morrisons", "Waitrose")
+private val starterFoods = listOf(
+    // Retailer listings: Tesco 254853776, Sainsbury's 6439, ASDA 217403. Values as sold.
+    FoodMatch("Scottish Oats Porridge · Tesco", 370.0, false),
+    FoodMatch("Scottish Porridge Oats · Sainsbury's", 362.0, false),
+    FoodMatch("Just Essentials Porridge Oats · Asda", 372.0, false)
+)
+
+private fun searchFoods(query: String, shop: String, page: Int): List<FoodMatch> {
+    fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
+    val storeFilter = if (shop == "All shops") "" else "&tagtype_0=stores&tag_contains_0=contains&tag_0=" + encode(shop)
+    val url = URL("https://uk.openfoodfacts.org/cgi/search.pl?action=process&json=1&page_size=20&page=$page" +
+        "&fields=product_name,product_name_en,brands,nutriments,nutrition_data_per&search_terms=" + encode(query) + storeFilter)
+    val connection = url.openConnection() as HttpURLConnection
+    try {
+        connection.connectTimeout = 8000
+        connection.readTimeout = 15000
+        connection.setRequestProperty("User-Agent", "ChompClock/0.4.1 (Android; https://github.com/PASSK3YS/chompclock)")
+        check(connection.responseCode == 200)
+        val products = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }.getJSONArray("products")
+        return (0 until products.length()).mapNotNull {
+            val product = products.getJSONObject(it)
+            if (product.optString("product_name_en").isBlank() && product.optString("product_name").isBlank()) null
+            else foodMatch(product, "")
+        }
+    } finally { connection.disconnect() }
+}
+
+@Composable
+private fun FoodPicker(onClose: () -> Unit, onSelect: (FoodMatch) -> Unit) {
+    var shop by rememberSaveable { mutableStateOf(supermarkets.first()) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+    var page by remember { mutableIntStateOf(1) }
+    var request by remember { mutableIntStateOf(0) }
+    var results by remember { mutableStateOf(emptyList<FoodMatch>()) }
+    var loading by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    var more by remember { mutableStateOf(false) }
+    fun reset() { request = 0; page = 1; results = emptyList(); message = ""; more = false; loading = false }
+    LaunchedEffect(request, shop, query) {
+        if (request == 0) return@LaunchedEffect
+        loading = true
+        message = ""
+        try {
+            val found = withContext(Dispatchers.IO) { searchFoods(query.trim(), shop, page) }
+            results = (if (page == 1) found else results + found).distinct()
+            more = found.size == 20
+            if (found.isEmpty()) message = "No more matching foods."
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { message = "Online search unavailable. Try again or scan the pack." }
+        finally { loading = false }
+    }
+    val foods = (starterFoods.filter { (shop == "All shops" || it.name.endsWith(shop)) && it.name.contains(query.trim(), true) } + results).distinct()
+    AlertDialog(onDismissRequest = onClose, title = { Text("UK food database") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box {
+                OutlinedButton(onClick = { expanded = true }) { Text("Shop: $shop ▾") }
+                DropdownMenu(expanded, { expanded = false }) {
+                    supermarkets.forEach { option -> DropdownMenuItem(text = { Text(option) }, onClick = {
+                        shop = option; expanded = false; reset(); request++
+                    }) }
+                }
+            }
+            OutlinedTextField(query, { query = it; reset() }, label = { Text("Food name") }, singleLine = true)
+            OutlinedButton(enabled = !loading, onClick = { page = 1; request++ }) {
+                Text(if (loading) "Searching…" else "Search Open Food Facts")
+            }
+            if (message.isNotEmpty()) Text(message)
+            LazyColumn(Modifier.weight(1f, fill = false)) {
+                items(foods) { food ->
+                    TextButton(onClick = { onSelect(food) }) {
+                        Column {
+                            Text(food.name)
+                            Text(food.kcal?.let { "${formatCalories(it)} kcal / 100 ${if (food.liquid) "ml" else "g"}" }
+                                ?: "Calories unavailable", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                if (more) item { TextButton(enabled = !loading, onClick = { page++; request++ }) { Text("More foods") } }
+            }
+        } }, confirmButton = { TextButton(onClick = onClose) { Text("Close") } })
 }
