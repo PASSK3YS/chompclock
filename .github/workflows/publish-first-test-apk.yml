@@ -1,5 +1,8 @@
 name: Publish signed Chomp Clock APK
 on:
+  push:
+    branches: [main]
+    paths: ['release-notes/0.4.2.md']
   workflow_dispatch:
     inputs:
       installed_release:
@@ -14,7 +17,7 @@ permissions:
   contents: write
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish requested Chomp Clock 0.4.2 release')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -117,4 +120,4 @@ jobs:
             echo "::error::Signing certificate differs from the installed release."
             exit 1
           fi
-          gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Chomp Clock $version" --generate-notes
+          gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Chomp Clock $version" --notes-file "release-notes/$version.md"

@@ -23,7 +23,7 @@ import java.net.URL
 private const val repository = "PASSK3YS/chompclock"
 private const val releasesPage = "https://github.com/$repository/releases"
 
-private data class ApkRelease(val version: Triple<Int, Int, Int>, val tag: String, val url: String)
+private data class ApkRelease(val version: Triple<Int, Int, Int>, val tag: String, val url: String, val notes: String)
 private val versionOrder = compareBy<Triple<Int, Int, Int>>({ it.first }, { it.second }, { it.third })
 private val releaseTag = Regex("""v?(\d+)\.(\d+)\.(\d+)(?:-test)?""")
 
@@ -69,7 +69,8 @@ private suspend fun latestApk(token: String): ApkRelease? = withContext(Dispatch
                 asset.optString("state") == "uploaded" && asset.optString("browser_download_url") == expectedUrl
             }
             if (published && (latest == null || versionOrder.compare(version, latest.version) > 0)) {
-                latest = ApkRelease(version, tag, expectedUrl)
+                val notes = if (release.isNull("body")) "" else release.optString("body").trim()
+                latest = ApkRelease(version, tag, expectedUrl, notes)
             }
         }
         page++
@@ -87,14 +88,14 @@ internal fun UpdateSection() {
     var enterToken by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
-    var download by remember { mutableStateOf<String?>(null) }
+    var available by remember { mutableStateOf<ApkRelease?>(null) }
     fun open(url: String) {
         try { browser.openUri(url) } catch (_: Exception) { status = "A browser is needed to open GitHub." }
     }
     fun check(credential: String) {
         busy = true
         status = ""
-        download = null
+        available = null
         scope.launch {
             try {
                 val latest = latestApk(credential)
@@ -103,7 +104,7 @@ internal fun UpdateSection() {
                     latest == null -> "No published APK found."
                     current == null -> "Latest APK: ${latest.tag}. Installed version: $installed."
                     versionOrder.compare(latest.version, current) > 0 -> {
-                        download = latest.url
+                        available = latest
                         "Update available: ${latest.tag}. Tap Download APK to open it in your browser."
                     }
                     else -> "You’re up to date. Latest APK: ${latest.tag}."
@@ -121,7 +122,12 @@ internal fun UpdateSection() {
             Text(if (busy) "Checking…" else "Check for updates")
         }
         if (status.isNotEmpty()) Text(status)
-        download?.let { url -> Button(onClick = { open(url) }) { Text("Download APK") } }
+        available?.let { release ->
+            Text("What’s new", style = MaterialTheme.typography.titleMedium)
+            Text(release.notes.ifBlank { "No patch notes were published for this release." },
+                style = MaterialTheme.typography.bodyMedium)
+            Button(onClick = { open(release.url) }) { Text("Download APK") }
+        }
         TextButton(onClick = { open(releasesPage) }) { Text("View releases on GitHub") }
     }
     if (enterToken) {
