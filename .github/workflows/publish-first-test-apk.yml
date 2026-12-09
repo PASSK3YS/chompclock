@@ -5,7 +5,11 @@ on:
       installed_release:
         description: Release tag whose APK must accept this update
         required: true
-        default: v0.3.0-test
+        default: v0.3.1-test
+      start_permanent_signing:
+        description: Start the permanent key with 0.3.1 (requires reinstall from 0.3.0)
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -78,6 +82,7 @@ jobs:
       - name: Sign, check update compatibility and publish
         env:
           GH_TOKEN: ${{ github.token }}
+          START_SIGNING: ${{ inputs.start_permanent_signing }}
           BASELINE: ${{ inputs.installed_release }}
           STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
@@ -90,6 +95,7 @@ jobs:
           trap 'rm -rf "$dir"' EXIT
           printf '%s' "$STORE" | base64 --decode > "$dir/store"
           build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          if [[ "$START_SIGNING" == true ]]; then BASELINE=v0.3.0-test; fi
           gh release download "$BASELINE" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir "$dir/previous"
           previous=("$dir"/previous/*.apk)
           test "${#previous[@]}" -eq 1
@@ -104,7 +110,10 @@ jobs:
           signer() { "$build_tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'; }
           current="$(signer "$apk")"
           previous_cert="$(signer "${previous[0]}")"
-          if [[ -z "$current" || "$current" != "$previous_cert" ]]; then
+          [[ -n "$current" && -n "$previous_cert" ]]
+          if [[ "$START_SIGNING" == true ]]; then
+            [[ "$version" == 0.3.1 && "$code" == 4 ]]
+          elif [[ "$current" != "$previous_cert" ]]; then
             echo "::error::Signing certificate differs from the installed release."
             exit 1
           fi
