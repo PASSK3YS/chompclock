@@ -395,6 +395,7 @@ private fun SettingsScreen(
                 }
             }
         }
+        item { UpdateSection() }
         item {
             Text("Backup", style = MaterialTheme.typography.titleMedium)
             Text("Save a copy of your logs, profile, and settings. The JSON file contains personal data and isn’t encrypted.")

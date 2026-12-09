@@ -1,5 +1,8 @@
 name: Publish signed Chomp Clock APK
 on:
+  push:
+    branches: [main]
+    paths: ['app/build.gradle.kts']
   workflow_dispatch:
     inputs:
       installed_release:
@@ -14,7 +17,7 @@ permissions:
   contents: write
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || startsWith(github.event.head_commit.message, 'Release APK '))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -83,7 +86,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           START_SIGNING: ${{ inputs.start_permanent_signing }}
-          BASELINE: ${{ inputs.installed_release }}
+          BASELINE: ${{ inputs.installed_release || 'v0.3.1-test' }}
           STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
