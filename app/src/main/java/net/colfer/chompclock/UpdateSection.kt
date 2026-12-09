@@ -33,6 +33,8 @@ private fun versionOf(name: String): Triple<Int, Int, Int>? {
     return Triple(parts[0], parts[1], parts[2])
 }
 
+private class PrivateReleases : IOException()
+
 private suspend fun latestApk(token: String): ApkRelease? = withContext(Dispatchers.IO) {
     var page = 1
     var latest: ApkRelease? = null
@@ -45,10 +47,10 @@ private suspend fun latestApk(token: String): ApkRelease? = withContext(Dispatch
             connection.readTimeout = 15000
             connection.instanceFollowRedirects = false
             connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("Authorization", "Bearer $token")
+            if (token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $token")
             when (connection.responseCode) {
                 200 -> JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-                401, 404 -> throw IOException("Check that the token has Contents read access to Chomp Clock.")
+                401, 404 -> if (token.isEmpty()) throw PrivateReleases() else throw IOException("Check that the token has Contents read access to Chomp Clock.")
                 403, 429 -> throw IOException("GitHub refused this check. Check repository access or try again later.")
                 else -> throw IOException("GitHub could not check releases. Try again later.")
             }
@@ -89,10 +91,34 @@ internal fun UpdateSection() {
     fun open(url: String) {
         try { browser.openUri(url) } catch (_: Exception) { status = "A browser is needed to open GitHub." }
     }
+    fun check(credential: String) {
+        busy = true
+        status = ""
+        download = null
+        scope.launch {
+            try {
+                val latest = latestApk(credential)
+                val current = versionOf(installed)
+                status = when {
+                    latest == null -> "No published APK found."
+                    current == null -> "Latest APK: ${latest.tag}. Installed version: $installed."
+                    versionOrder.compare(latest.version, current) > 0 -> {
+                        download = latest.url
+                        "Update available: ${latest.tag}. Tap Download APK to open it in your browser."
+                    }
+                    else -> "You’re up to date. Latest APK: ${latest.tag}."
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: PrivateReleases) { enterToken = true }
+            catch (e: IOException) { status = if (e.javaClass == IOException::class.java) e.message.orEmpty() else "Couldn’t reach GitHub. Check your connection and try again." }
+            catch (_: Exception) { status = "Couldn’t read GitHub releases. Try again later." }
+            finally { busy = false }
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("App updates", style = MaterialTheme.typography.titleMedium)
         Text("Installed version $installed")
-        OutlinedButton(enabled = !busy, onClick = { enterToken = true }) {
+        OutlinedButton(enabled = !busy, onClick = { check("") }) {
             Text(if (busy) "Checking…" else "Check for updates")
         }
         if (status.isNotEmpty()) Text(status)
@@ -114,27 +140,7 @@ internal fun UpdateSection() {
                 TextButton(enabled = token.isNotBlank(), onClick = {
                     val credential = token.trim()
                     dismiss()
-                    busy = true
-                    status = ""
-                    download = null
-                    scope.launch {
-                        try {
-                            val latest = latestApk(credential)
-                            val current = versionOf(installed)
-                            status = when {
-                                latest == null -> "No published APK found."
-                                current == null -> "Latest APK: ${latest.tag}. Installed version: $installed."
-                                versionOrder.compare(latest.version, current) > 0 -> {
-                                    download = latest.url
-                                    "Update available: ${latest.tag}. Sign in to GitHub in your browser to download."
-                                }
-                                else -> "You’re up to date. Latest APK: ${latest.tag}."
-                            }
-                        } catch (e: CancellationException) { throw e }
-                        catch (e: IOException) { status = if (e.javaClass == IOException::class.java) e.message.orEmpty() else "Couldn’t reach GitHub. Check your connection and try again." }
-                        catch (_: Exception) { status = "Couldn’t read GitHub releases. Try again later." }
-                        finally { busy = false }
-                    }
+                    check(credential)
                 }) { Text("Check") }
             },
             dismissButton = { TextButton(onClick = { dismiss(); open(releasesPage) }) { Text("Open GitHub") } })
