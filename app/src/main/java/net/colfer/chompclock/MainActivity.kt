@@ -256,7 +256,7 @@ class MainActivity : ComponentActivity() {
                                 "Settings" to R.drawable.nav_settings
                             )) {
                                 NavigationBarItem(
-                                    selected = section == label || (label == "Profile" && section == "Weight"),
+                                    selected = section == label || (label == "Profile" && (section == "Weight" || section == "Achievements")),
                                     onClick = { section = label },
                                     icon = { Icon(painterResource(iconRes), contentDescription = null) },
                                     label = { Text(label) }
@@ -265,7 +265,11 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 ) { insets ->
+                    val badges = remember(history, meals, weights, java.time.ZoneId.systemDefault()) {
+                        achievements(history, meals, weights, java.time.ZoneId.systemDefault())
+                    }
                     when (section) {
+                        "Achievements" -> AchievementsScreen(Modifier.padding(insets), badges) { section = "Profile" }
                         "Meals" -> MealsScreen(Modifier.padding(insets), meals, calorieGoal, onChange = { next ->
                             meals = next
                             local.edit().putString("meals", next.toString()).apply()
@@ -281,6 +285,7 @@ class MainActivity : ComponentActivity() {
                         "Profile" -> ProfileScreen(
                             Modifier.padding(insets), unit, profileName, profileTarget, details,
                             latest = if (weights.length() == 0) null else weights.getJSONObject(weights.length()-1).getDouble("kg"),
+                            badges = badges, onAchievements = { section = "Achievements" },
                             onLogWeight = { section = "Weight" },
                             onSave = { name, target, nextDetails ->
                                 details = nextDetails
@@ -637,7 +642,7 @@ private fun WeightScreen(modifier: Modifier, unit: String, records: JSONArray, o
 @Composable
 private fun ProfileScreen(
     modifier: Modifier, unit: String, savedName: String, targetKg: Double?, details: ProfileDetails, latest: Double?,
-    onLogWeight: () -> Unit, onSave: (String, Double?, ProfileDetails) -> Unit
+    badges: List<Milestone>, onAchievements: () -> Unit, onLogWeight: () -> Unit, onSave: (String, Double?, ProfileDetails) -> Unit
 ) {
     var name by rememberSaveable(savedName) { mutableStateOf(savedName) }
     val tenths = targetKg?.let { WeightUnits.stoneDisplayTenthsOfPound(it) }
@@ -700,6 +705,15 @@ private fun ProfileScreen(
                 }
             }
             if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
+        }
+        item {
+            AppPanel {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Achievements", style = MaterialTheme.typography.titleLarge)
+                    Text("${badges.count { it.earned }} of ${badges.size} earned")
+                    OutlinedButton(onClick = onAchievements) { Text("View achievements") }
+                }
+            }
         }
         item {
             AppPanel {
